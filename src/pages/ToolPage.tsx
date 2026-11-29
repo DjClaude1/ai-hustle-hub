@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { getToolById } from "@/data/tools";
 import type { ToolInput } from "@/data/tools";
@@ -36,7 +37,7 @@ const runOcr = async (source: HTMLCanvasElement | File): Promise<string> => {
 };
 const extractPdfText = async (file: File): Promise<string> => {
   const pdfjs: any = await import("pdfjs-dist/build/pdf.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+  pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
   const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   let fullText = "";
   for (let i = 1; i <= pdf.numPages; i++) {
@@ -109,7 +110,7 @@ const TemplateSelector = ({ selected, onSelect, isPro }: { selected: string; onS
 
 const CvUploadSection = ({ onParsed, loading }: { onParsed: (data: Record<string, string>) => void; loading: boolean }) => {
   const [parsing, setParsing] = useState(false); const [showPaste, setShowPaste] = useState(false); const [pasteText, setPasteText] = useState(""); const fileRef = useRef<HTMLInputElement>(null);
-  const parseCvText = async (cvText: string) => { if (cvText.trim().length < 20) { toast.error("Text is too short. Please provide more CV content."); return; } setParsing(true); try { const resp = await fetch(PARSE_CV_URL, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}` }, body: JSON.stringify({ cvText }) }); if (resp.ok) { onParsed(await resp.json()); toast.success("CV parsed successfully! Review the filled fields below."); setShowPaste(false); setPasteText(""); return; } const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { onParsed(fallbackData); toast.success(resp.status === 402 ? "AI parsing is paused — we extracted what we could locally. Review below." : "We extracted basic details. Review and complete them below."); setShowPaste(false); setPasteText(""); } else toast.error("Could not extract details. Please fill in the fields manually."); } catch (e) { console.error("CV parse error:", e); const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { onParsed(fallbackData); toast.success("Extracted basic details locally. Review and edit below."); setShowPaste(false); setPasteText(""); } else toast.error("Failed to parse CV. Please fill in the fields manually."); } finally { setParsing(false); } };
+  const parseCvText = async (cvText: string) => { if (cvText.trim().length < 20) { toast.error("Text is too short. Please provide more CV content."); return; } setParsing(true); try { const { data: parsedData, error: parseError } = await supabase.functions.invoke("parse-cv", { body: { cvText } }); if (!parseError && parsedData && !parsedData.error) { onParsed(parsedData as Record<string, string>); toast.success("CV parsed successfully! Review the filled fields below."); setShowPaste(false); setPasteText(""); return; } const parseStatus = (parseError as any)?.context?.status; const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { onParsed(fallbackData); toast.success(parseStatus === 402 ? "AI parsing is paused — we extracted what we could locally. Review below." : "AI parsing was unavailable; we extracted basic details locally. Review and complete them below."); setShowPaste(false); setPasteText(""); } else toast.error(parsedData?.error || parseError?.message || "Could not extract details. Please fill in the fields manually."); } catch (e) { console.error("CV parse error:", e); const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { onParsed(fallbackData); toast.success("Extracted basic details locally. Review and edit below."); setShowPaste(false); setPasteText(""); } else toast.error("Failed to parse CV. Please fill in the fields manually."); } finally { setParsing(false); } };
   const handleFile = async (file: File) => {
     if (!file) return;
     const ext = file.name.split(".").pop()?.toLowerCase();
