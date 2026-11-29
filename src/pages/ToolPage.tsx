@@ -55,9 +55,9 @@ const extractPdfText = async (file: File): Promise<string> => {
     }
     const pageLines = rows
       .sort((a, b) => b.y - a.y)
-      .map((row) => row.items.sort((a, b) => a.x - b.x).map((item) => item.text).join(" ").replace(/\\s+/g, " ").trim())
+      .map((row) => row.items.sort((a, b) => a.x - b.x).map((item) => item.text).join(" ").replace(/\s+/g, " ").trim())
       .filter(Boolean);
-    let pageText = pageLines.join("\\n").trim();
+    let pageText = pageLines.join("\n").trim();
     if (pageText.length < 25) {
       const viewport = page.getViewport({ scale: 2 });
       const canvas = document.createElement("canvas");
