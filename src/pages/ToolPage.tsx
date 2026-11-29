@@ -43,8 +43,21 @@ const extractPdfText = async (file: File): Promise<string> => {
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-    const strings = content.items.map((it: any) => ("str" in it ? it.str : "")).filter(Boolean);
-    let pageText = strings.join(" ").trim();
+    const textItems = content.items.filter((it: any) => "str" in it && String(it.str).trim());
+    // Preserve PDF line breaks so section headings remain detectable.
+    const rows: { y: number; items: { x: number; text: string }[] }[] = [];
+    for (const item of textItems) {
+      const y = Number(item.transform?.[5] ?? 0);
+      const x = Number(item.transform?.[4] ?? 0);
+      let row = rows.find((candidate) => Math.abs(candidate.y - y) <= 3.5);
+      if (!row) { row = { y, items: [] }; rows.push(row); }
+      row.items.push({ x, text: String(item.str).trim() });
+    }
+    const pageLines = rows
+      .sort((a, b) => b.y - a.y)
+      .map((row) => row.items.sort((a, b) => a.x - b.x).map((item) => item.text).join(" ").replace(/\\s+/g, " ").trim())
+      .filter(Boolean);
+    let pageText = pageLines.join("\\n").trim();
     if (pageText.length < 25) {
       const viewport = page.getViewport({ scale: 2 });
       const canvas = document.createElement("canvas");
@@ -109,7 +122,7 @@ const TemplateSelector = ({ selected, onSelect, isPro }: { selected: string; onS
 
 const CvUploadSection = ({ onParsed, loading }: { onParsed: (data: Record<string, string>) => void; loading: boolean }) => {
   const [parsing, setParsing] = useState(false); const [showPaste, setShowPaste] = useState(false); const [pasteText, setPasteText] = useState(""); const [importedText, setImportedText] = useState(""); const [importedName, setImportedName] = useState(""); const fileRef = useRef<HTMLInputElement>(null);
-  const parseCvText = async (cvText: string, fileName = "Pasted CV text") => { if (cvText.trim().length < 20) { toast.error("Text is too short. Please provide more CV content."); return; } setParsing(true); try { const { data: parsedData, error: parseError } = await supabase.functions.invoke("parse-cv", { body: { cvText } }); if (!parseError && parsedData && !parsedData.error) { setImportedText(cvText); setImportedName(fileName); onParsed(parsedData as Record<string, string>); toast.success("CV parsed successfully! Review the filled fields below."); setShowPaste(false); setPasteText(""); return; } const parseStatus = (parseError as any)?.context?.status; const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success(parseStatus === 402 ? "AI parsing is paused — we extracted what we could locally. Review below." : "AI parsing was unavailable; we extracted basic details locally. Review and complete them below."); setShowPaste(false); setPasteText(""); } else toast.error(parsedData?.error || parseError?.message || "Could not extract details. Please fill in the fields manually."); } catch (e) { console.error("CV parse error:", e); const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success("Extracted basic details locally. Review and edit below."); setShowPaste(false); setPasteText(""); } else toast.error("Failed to parse CV. Please fill in the fields manually."); } finally { setParsing(false); } };
+  const parseCvText = async (cvText: string, fileName = "Pasted CV text") => { if (cvText.trim().length < 20) { toast.error("Text is too short. Please provide more CV content."); return; } setParsing(true); try { const { data: parsedData, error: parseError } = await supabase.functions.invoke("parse-cv", { body: { cvText } }); if (!parseError && parsedData && !parsedData.error) { const localData = extractBasicCvData(cvText); const mergedData: Record<string, string> = {}; for (const key of Object.keys(localData)) { const serverValue = typeof parsedData[key] === "string" ? parsedData[key].trim() : ""; const localValue = typeof localData[key as keyof typeof localData] === "string" ? localData[key as keyof typeof localData].trim() : ""; mergedData[key] = serverValue || localValue; } const extractedCount = Object.values(mergedData).filter((value) => value.trim()).length; setImportedText(cvText); setImportedName(fileName); onParsed(mergedData); if (extractedCount) toast.success(`CV details extracted — ${extractedCount} fields found and empty fields filled. Review below.`); else toast.warning("CV text was read, but no recognizable details were found. Try a text-based PDF/DOCX or paste the CV text."); setShowPaste(false); setPasteText(""); return; } const parseStatus = (parseError as any)?.context?.status; const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success(parseStatus === 402 ? "AI parsing is paused — we extracted what we could locally. Review below." : "AI parsing was unavailable; we extracted basic details locally. Review and complete them below."); setShowPaste(false); setPasteText(""); } else toast.error(parsedData?.error || parseError?.message || "Could not extract details. Please fill in the fields manually."); } catch (e) { console.error("CV parse error:", e); const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success("Extracted basic details locally. Review and edit below."); setShowPaste(false); setPasteText(""); } else toast.error("Failed to parse CV. Please fill in the fields manually."); } finally { setParsing(false); } };
   const handleFile = async (file: File) => {
     if (!file) return;
     const ext = file.name.split(".").pop()?.toLowerCase();
