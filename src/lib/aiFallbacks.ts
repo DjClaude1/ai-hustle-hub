@@ -6,10 +6,10 @@ const normalizeLine = (line: string) =>
     .trim();
 
 const SECTION_ALIASES = {
-  summary: ["summary", "professional summary", "profile", "objective"],
-  experience: ["experience", "work experience", "employment history", "professional experience"],
-  education: ["education", "academic background", "qualifications"],
-  skills: ["skills", "technical skills", "core competencies", "competencies"],
+  summary: ["summary", "professional summary", "profile", "professional profile", "career profile", "objective", "career objective", "about me"],
+  experience: ["experience", "work experience", "employment history", "professional experience", "work history", "career history", "employment"],
+  education: ["education", "academic background", "academic qualifications", "educational background", "qualifications", "education and training"],
+  skills: ["skills", "technical skills", "core competencies", "competencies", "core skills", "areas of expertise", "key skills"],
 };
 
 const allSectionAliases = Object.values(SECTION_ALIASES).flat();
