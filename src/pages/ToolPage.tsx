@@ -90,7 +90,6 @@ const extractLegacyDocText = async (file: File): Promise<string> => {
   return decoded.map((raw) => (raw.match(/[A-Za-z0-9][A-Za-z0-9 .,;:\x27"()\-+/@#&%!?]{3,}/g) || []).join(" ").replace(/\s+/g, " ").trim()).sort((a, b) => b.length - a.length)[0] || "";
 };
 const CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate`;
-const PARSE_CV_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/parse-cv`;
 type GenerationFallback = { title: string; prompt: string };
 
 const ToolInputField = ({ input, value, onChange }: { input: ToolInput; value: string; onChange: (val: string) => void }) => {
