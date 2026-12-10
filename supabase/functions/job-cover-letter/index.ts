@@ -3,13 +3,14 @@ import { corsHeaders, json, requirePro } from "../_shared/proAccess.ts";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
-    const gate = await requirePro(req, { toolId: "job-cover-letter" });
-    if (gate instanceof Response) return gate;
     const key = Deno.env.get("LOVABLE_API_KEY");
     if (!key) return json({ error: "AI is not configured" }, 500);
 
     const { job, cvText, fullName, tone = "Professional" } = await req.json();
     if (!job?.title || !cvText) return json({ error: "job and cvText are required" }, 400);
+
+    const gate = await requirePro(req, { toolId: "job-cover-letter" });
+    if (gate instanceof Response) return gate;
 
     const instructions = `You write tailored, specific job application cover letters. Output only the letter in plain text (no markdown headings), 250-380 words, ${tone} tone. Connect the candidate's real experience from their CV to the job's requirements with concrete examples. Never invent employers, degrees or numbers that are not in the CV. No placeholders like [Company]; if a detail is unknown, write around it. Sign off with the candidate's name.`;
     const input = `JOB TITLE: ${job.title}\nCOMPANY: ${job.company ?? "Unknown"}\nLOCATION: ${job.location ?? ""}\nJOB DESCRIPTION:\n${String(job.description ?? "").slice(0, 4000)}\n\nCANDIDATE NAME: ${fullName || "(use name from CV)"}\nCANDIDATE CV:\n${String(cvText).slice(0, 9000)}`;
