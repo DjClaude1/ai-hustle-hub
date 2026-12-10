@@ -3,7 +3,7 @@ import { corsHeaders, json, requirePro } from "../_shared/proAccess.ts";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
-    const gate = await requirePro(req);
+    const gate = await requirePro(req, { toolId: "job-cover-letter" });
     if (gate instanceof Response) return gate;
     const key = Deno.env.get("LOVABLE_API_KEY");
     if (!key) return json({ error: "AI is not configured" }, 500);
