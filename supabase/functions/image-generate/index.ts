@@ -81,7 +81,10 @@ Deno.serve(async (req) => {
       return json({ error: "Invalid image seed." }, 400);
     }
 
-    const { data: usage, error: usageError } = await userClient.rpc("check_and_increment_usage_v2", {
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!serviceKey) return json({ error: "Image service is not configured." }, 503);
+    const adminClient = createClient(supabaseUrl, serviceKey);
+    const { data: usage, error: usageError } = await adminClient.rpc("check_and_increment_usage_v2", {
       p_user_id: user.id,
       p_tool_id: "ai-image-generator",
       p_required_plan: "free",
