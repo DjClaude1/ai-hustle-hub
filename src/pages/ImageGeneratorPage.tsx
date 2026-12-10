@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { buildOfflineImagePrompt, isAiCreditsError } from "@/lib/aiFallbacks";
 
 const GENERATE_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-caption`;
+const IMAGE_GENERATE_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/image-generate`;
 
 const IMG_STYLES = [
   { id: "photo", label: "Photorealistic", icon: "📷", hint: "ultra-realistic photography, 8k, sharp detail" },
@@ -98,44 +99,71 @@ const ImageGeneratorPage = () => {
     }
   };
 
-  const generate = () => {
+  const generate = async () => {
     if (!prompt.trim()) {
       toast.error("Enter a prompt first.");
       return;
     }
+    if (!session?.access_token) {
+      toast.error("Please sign in again before generating images.");
+      return;
+    }
+
     setGenerating(true);
     const [w, h] = selSize.dim.replace("×", "x").split("x").map(Number);
     const hint = selStyle.hint;
     const neg = negPrompt.trim() ? `, avoid: ${negPrompt}` : "";
     const fullP = `${prompt}, ${hint}${neg}`;
 
-    const newImgs: GeneratedImage[] = Array.from({ length: batchCount }, (_, i) => {
-      const seed = Math.floor(Math.random() * 999999);
-      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullP)}?width=${w}&height=${h}&seed=${seed}&nologo=true&model=flux`;
-      return {
-        id: Date.now() + i,
-        url,
-        prompt: fullP,
-        style: selStyle.label,
-        size: selSize.label,
-        dim: selSize.dim,
-        imgLoading: true,
-        imgFailed: false,
-      };
-    });
+    const newImgs: GeneratedImage[] = Array.from({ length: batchCount }, (_, i) => ({
+      id: Date.now() + i,
+      url: "",
+      prompt: fullP,
+      style: selStyle.label,
+      size: selSize.label,
+      dim: selSize.dim,
+      imgLoading: true,
+      imgFailed: false,
+    }));
 
     setImages((prev) => [...newImgs, ...prev]);
+    try {
+      await Promise.all(newImgs.map(async (img) => {
+        try {
+          const response = await fetch(IMAGE_GENERATE_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({ prompt: fullP, width: w, height: h, seed: Math.floor(Math.random() * 999999) }),
+          });
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.error || `Image generation failed (${response.status})`);
+          }
+          const contentType = response.headers.get("content-type") || "";
+          if (!contentType.startsWith("image/")) throw new Error("The image service returned an invalid file.");
+          const imageUrl = URL.createObjectURL(await response.blob());
+          setImages((prev) => prev.map((item) => item.id === img.id ? { ...item, url: imageUrl } : item));
+        } catch (error) {
+          setImages((prev) => prev.map((item) => item.id === img.id ? { ...item, imgLoading: false, imgFailed: true } : item));
+          toast.error(error instanceof Error ? error.message : "Image generation failed.");
+        }
+      }));
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const onImgLoad = (id: number) => {
     setImages((prev) => prev.map((img) => (img.id === id ? { ...img, imgLoading: false } : img)));
-    setGenerating(false);
     toast.success("Image ready!");
   };
 
   const onImgError = (id: number) => {
     setImages((prev) => prev.map((img) => (img.id === id ? { ...img, imgLoading: false, imgFailed: true } : img)));
-    setGenerating(false);
     toast.error("Image failed — try regenerating.");
   };
 
@@ -144,7 +172,7 @@ const ImageGeneratorPage = () => {
     toast.success("Opened — right-click to save!");
   };
 
-  const removeImg = (id: number) => setImages((prev) => prev.filter((img) => img.id !== id));
+  const removeImg = (id: number) => setImages((prev) => { const target = prev.find((img) => img.id === id); if (target?.url.startsWith("blob:")) URL.revokeObjectURL(target.url); return prev.filter((img) => img.id !== id); });
 
   const base = "w-full rounded-lg border border-border bg-background p-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all";
 
