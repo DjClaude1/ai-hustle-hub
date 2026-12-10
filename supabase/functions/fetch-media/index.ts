@@ -55,7 +55,7 @@ serve(async (req) => {
     return json({ error: "Invalid media URL." }, 400);
   }
   const allowedHost = (hostname: string) =>
-    /(^|\\.)pexels\\.com$/i.test(hostname) || /(^|\\.)videos\\.pexels\\.com$/i.test(hostname);
+    /(^|\.)pexels\.com$/i.test(hostname) || /(^|\.)videos\.pexels\.com$/i.test(hostname);
   if (parsed.protocol !== "https:" || !allowedHost(parsed.hostname)) {
     return json({ error: "Only HTTPS Pexels media URLs are allowed." }, 403);
   }
