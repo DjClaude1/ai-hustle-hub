@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { requirePro } from "../_shared/proAccess.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,6 +10,8 @@ const corsHeaders = {
 // CORS passthrough for Pexels MP4s so ffmpeg.wasm can fetch them from the browser.
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  const gate = await requirePro(req);
+  if (gate instanceof Response) return gate;
 
   const url = new URL(req.url);
   const target = url.searchParams.get("url");
