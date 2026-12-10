@@ -378,7 +378,7 @@ const ImageGeneratorPage = () => {
                     </div>
                   )}
 
-                  {!img.imgFailed && (
+                  {!img.imgFailed && img.url && (
                     <img
                       src={img.url}
                       alt="AI generated"
