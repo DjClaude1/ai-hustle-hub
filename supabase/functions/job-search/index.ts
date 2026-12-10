@@ -175,7 +175,7 @@ async function fromTheMuse(role: string): Promise<RawJob[]> {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
-    const gate = await requirePro(req);
+    const gate = await requirePro(req, { toolId: "job-search" });
     if (gate instanceof Response) return gate;
 
     const { role, location = "", country = "za", skills = "", page = 1, remoteOnly = false } = await req.json();
