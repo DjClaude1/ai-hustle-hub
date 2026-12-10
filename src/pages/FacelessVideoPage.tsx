@@ -152,6 +152,8 @@ const FacelessVideoPage = () => {
     const blob = await stitchFacelessVideo({
       scenes, clips, narrationBlobs: blobs, format, musicBlob,
       proxyBase: PROXY_URL,
+      accessToken: session?.access_token || "",
+      publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
       onProgress: (p, label) => {
         setProgress(55 + Math.round(p * 0.4));
         setProgressLabel(label);

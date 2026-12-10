@@ -175,13 +175,13 @@ async function fromTheMuse(role: string): Promise<RawJob[]> {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
-    const gate = await requirePro(req);
-    if (gate instanceof Response) return gate;
-
     const { role, location = "", country = "za", skills = "", page = 1, remoteOnly = false } = await req.json();
     if (!role || typeof role !== "string") return json({ error: "A target role is required" }, 400);
     const cc = String(country).toLowerCase();
     if (!COUNTRIES.has(cc)) return json({ error: "Unsupported country" }, 400);
+
+    const gate = await requirePro(req, { toolId: "job-search" });
+    if (gate instanceof Response) return gate;
 
     // Query all providers in parallel; Adzuna returns [] when keys are missing.
     const results = await Promise.allSettled([
