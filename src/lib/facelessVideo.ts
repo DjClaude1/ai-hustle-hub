@@ -4,7 +4,7 @@
 // and mixed narration.
 
 import { FFmpeg } from "@ffmpeg/ffmpeg";
-import { fetchFile, toBlobURL } from "@ffmpeg/util";
+import { toBlobURL } from "@ffmpeg/util";
 import coreURLLocal from "@ffmpeg/core?url";
 import wasmURLBundled from "@ffmpeg/core/wasm?url";
 import wasmAsset from "../assets/ffmpeg-core.wasm.asset.json";
@@ -35,6 +35,8 @@ export interface StitchInput {
   musicBlob?: Blob | null;
   onProgress?: (percent: number, label: string) => void;
   proxyBase: string; // e.g. `${VITE_SUPABASE_URL}/functions/v1/fetch-media`
+  accessToken: string;
+  publishableKey: string;
 }
 
 // Try multiple ESM CDNs — UMD core cannot be dynamically imported by the module worker.
@@ -129,7 +131,14 @@ export async function stitchFacelessVideo(input: StitchInput): Promise<Blob> {
 
     // Fetch clip through proxy (CORS-safe)
     const proxied = `${proxyBase}?url=${encodeURIComponent(clips[i].url)}`;
-    const clipData = await fetchFile(proxied);
+    const clipResponse = await fetch(proxied, {
+      headers: {
+        Authorization: `Bearer ${input.accessToken}`,
+        apikey: input.publishableKey,
+      },
+    });
+    if (!clipResponse.ok) throw new Error(`Could not download stock footage for scene ${i + 1} (${clipResponse.status}).`);
+    const clipData = new Uint8Array(await clipResponse.arrayBuffer());
     const clipName = `in_${i}.mp4`;
     await ff.writeFile(clipName, clipData);
 
