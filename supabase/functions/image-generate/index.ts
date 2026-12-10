@@ -105,11 +105,23 @@ Deno.serve(async (req) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 90000);
     let upstream: Response;
+    let imageBlob: Blob;
     try {
       upstream = await fetch(upstreamUrl, {
         headers: { Accept: "image/*" },
         signal: controller.signal,
       });
+      const contentType = upstream.headers.get("content-type") || "";
+      if (!upstream.ok || !contentType.startsWith("image/")) {
+        await rollbackUsage(user.id);
+        console.error("[image-generate] upstream rejected request", upstream.status, contentType);
+        return json({ error: "The image provider could not complete this request. Please try again." }, 502);
+      }
+      imageBlob = await upstream.blob();
+      if (imageBlob.size === 0 || imageBlob.size > 15 * 1024 * 1024) {
+        await rollbackUsage(user.id);
+        return json({ error: "The image provider returned an empty or oversized image. Please try again." }, 502);
+      }
     } catch (error) {
       await rollbackUsage(user.id);
       throw error;
@@ -117,18 +129,12 @@ Deno.serve(async (req) => {
       clearTimeout(timeout);
     }
 
-    const contentType = upstream.headers.get("content-type") || "";
-    if (!upstream.ok || !contentType.startsWith("image/")) {
-      await rollbackUsage(user.id);
-      console.error("[image-generate] upstream rejected request", upstream.status, contentType);
-      return json({ error: "The image provider could not complete this request. Please try again." }, 502);
-    }
-
-    return new Response(upstream.body, {
+    return new Response(imageBlob, {
       status: 200,
       headers: {
         ...corsHeaders,
-        "Content-Type": contentType,
+        "Content-Type": upstream.headers.get("content-type") || "image/jpeg",
+        "Content-Length": String(imageBlob.size),
         "Cache-Control": "no-store",
         "X-AI-Provider": "pollinations",
       },
