@@ -110,6 +110,9 @@ Deno.serve(async (req) => {
         headers: { Accept: "image/*" },
         signal: controller.signal,
       });
+    } catch (error) {
+      await rollbackUsage(user.id);
+      throw error;
     } finally {
       clearTimeout(timeout);
     }
