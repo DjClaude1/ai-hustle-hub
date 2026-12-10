@@ -10,7 +10,7 @@ export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
 /** Returns userId if the caller is Pro/Business, on an active trial, or admin. */
-export async function requirePro(req: Request): Promise<{ userId: string } | Response> {
+export async function requirePro(req: Request, options: { toolId?: string } = {}): Promise<{ userId: string } | Response> {
   const auth = req.headers.get("Authorization");
   if (!auth) return json({ error: "Sign in required", code: "AUTH_REQUIRED" }, 401);
   const url = Deno.env.get("SUPABASE_URL")!;
@@ -26,5 +26,29 @@ export async function requirePro(req: Request): Promise<{ userId: string } | Res
   const ok = Boolean(isAdmin) || Boolean(profile?.is_premium) ||
     ["pro", "business"].includes(profile?.subscription_tier ?? "") || trialValid;
   if (!ok) return json({ error: "This workflow is included with AI Hustle Hub Premium", code: "UPGRADE_REQUIRED", required: "pro" }, 403);
+
+  if (options.toolId) {
+    const { data: usage, error: usageError } = await admin.rpc("check_and_increment_usage_v2", {
+      p_user_id: user.id,
+      p_tool_id: options.toolId,
+      p_required_plan: "pro",
+    });
+    if (usageError) {
+      console.error("Premium usage check failed", usageError.message);
+      return json({ error: "Could not verify your Premium allowance. Please try again." }, 500);
+    }
+    if (usage && !usage.allowed) {
+      const code = usage.code || "UPGRADE_REQUIRED";
+      const status = code === "UPGRADE_REQUIRED" || code === "TRIAL_EXHAUSTED" ? 403 : 429;
+      return json({
+        error: usage.error || "Premium allowance reached",
+        code,
+        tier: usage.tier,
+        required: usage.required,
+        trial_available: usage.trial_available,
+      }, status);
+    }
+  }
+
   return { userId: user.id };
 }
