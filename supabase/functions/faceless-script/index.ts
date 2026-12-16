@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { callOllamaGateway } from "../_shared/ollama.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -90,7 +91,25 @@ Format: ${isShort ? "TikTok/Shorts vertical" : "YouTube long-form horizontal"}
 Tone: ${tone || "engaging, informative"}
 Write the full script now as JSON.`;
 
-    const aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    let aiResp: Response | null = null;
+    try {
+      const { data: isOwnerAdmin } = await admin.rpc("has_role", { _user_id: userId, _role: "admin" });
+      if (isOwnerAdmin) {
+        aiResp = await callOllamaGateway(
+          [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
+          { maxTokens: 4096, temperature: 0.35, jsonMode: true, timeoutMs: 120000 },
+        );
+        if (aiResp && !aiResp.ok) {
+          console.warn("[faceless-script][ollama-local] unavailable:", aiResp.status);
+          aiResp = null;
+        }
+      }
+    } catch (localError) {
+      console.warn("[faceless-script][ollama-local] failed; using hosted fallback:", localError);
+      aiResp = null;
+    }
+
+    if (!aiResp) aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${Deno.env.get("LOVABLE_API_KEY")}`,
