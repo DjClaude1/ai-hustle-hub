@@ -12,6 +12,7 @@ import { useSubscription } from "@/hooks/useSubscription";
 import { supabase } from "@/integrations/supabase/client";
 import { UpgradeModal } from "@/components/UpgradeModal";
 import { stitchFacelessVideo, base64ToBlob, type Scene } from "@/lib/facelessVideo";
+import { ollamaChatText, parseOllamaJson } from "@/lib/ollama";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SCRIPT_URL = `${SUPABASE_URL}/functions/v1/faceless-script`;
@@ -28,7 +29,7 @@ interface ClipChoice {
 
 const FacelessVideoPage = () => {
   const { user, session } = useAuth();
-  const { canAccessTool } = useSubscription();
+  const { canAccessTool, isAdmin } = useSubscription();
   const navigate = useNavigate();
 
   const [topic, setTopic] = useState("");
@@ -71,21 +72,46 @@ const FacelessVideoPage = () => {
     setProgress(5);
     setProgressLabel("Writing script and splitting into scenes…");
 
-    const resp = await fetch(SCRIPT_URL, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ topic, format, tone }),
-    });
-    if (!resp.ok) {
-      const j = await resp.json().catch(() => ({}));
-      if (j.code === "UPGRADE_REQUIRED" || j.code === "TRIAL_EXHAUSTED") {
-        setUpgradeOpen(true);
-        setStep("idle");
-        return null;
+    let data: any = null;
+    if (isAdmin) {
+      try {
+        const raw = await ollamaChatText({
+          system: "You create faceless video scripts. Return strict JSON only with title, hook, format, total_seconds and scenes. Each scene must contain narration, visual_query, duration_sec and caption. For short videos create 6-8 scenes of 5-8 seconds; for long videos create 18-24 scenes of 12-18 seconds. Narration must be natural spoken words. visual_query must be concrete stock-footage nouns. No markdown.",
+          user: "Topic: " + topic + "\nFormat: " + (format === "short" ? "45-second vertical TikTok/Shorts" : "5-minute horizontal YouTube") + "\nTone: " + tone + "\nReturn the complete script as JSON.",
+          jsonMode: true,
+          temperature: 0.35,
+          maxTokens: 4096,
+        });
+        data = parseOllamaJson(raw);
+        if (!Array.isArray(data.scenes) || data.scenes.length === 0) throw new Error("Ollama returned no scenes");
+        data.scenes = data.scenes.map((scene: any) => ({
+          narration: String(scene.narration || "").slice(0, 800),
+          visual_query: String(scene.visual_query || "b-roll").slice(0, 80),
+          duration_sec: Math.min(20, Math.max(3, Number(scene.duration_sec) || (format === "short" ? 6 : 15))),
+          caption: String(scene.caption || "").slice(0, 90),
+        }));
+        data.total_seconds = data.scenes.reduce((total: number, scene: any) => total + scene.duration_sec, 0);
+      } catch (localError) {
+        console.warn("Local Ollama script generation unavailable; using hosted fallback.", localError);
       }
-      throw new Error(j.error || "Script generation failed");
     }
-    const data = await resp.json();
+    if (!data) {
+      const resp = await fetch(SCRIPT_URL, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ topic, format, tone }),
+      });
+      if (!resp.ok) {
+        const j = await resp.json().catch(() => ({}));
+        if (j.code === "UPGRADE_REQUIRED" || j.code === "TRIAL_EXHAUSTED") {
+          setUpgradeOpen(true);
+          setStep("idle");
+          return null;
+        }
+        throw new Error(j.error || "Script generation failed");
+      }
+      data = await resp.json();
+    }
     setScript(data);
     return data;
   };
