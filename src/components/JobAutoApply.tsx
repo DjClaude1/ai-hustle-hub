@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { DownloadMenu } from "@/components/DownloadMenu";
+import { ollamaChatText } from "@/lib/ollama";
 
 interface Job {
   id?: string;
@@ -42,10 +43,10 @@ async function errMsg(error: unknown) {
 
 interface Props {
   cvText: string; role: string; location: string; skills: string; fullName: string;
-  hasAccess: boolean; onUpgrade: () => void;
+  hasAccess: boolean; onUpgrade: () => void; useLocalAi?: boolean;
 }
 
-export const JobAutoApply = ({ cvText, role, location, skills, fullName, hasAccess, onUpgrade }: Props) => {
+export const JobAutoApply = ({ cvText, role, location, skills, fullName, hasAccess, onUpgrade, useLocalAi = false }: Props) => {
   const { user } = useAuth();
   const [q, setQ] = useState(role);
   const [where, setWhere] = useState(location);
@@ -116,10 +117,26 @@ export const JobAutoApply = ({ cvText, role, location, skills, fullName, hasAcce
   const prepare = async (job: Job) => {
     if (cvText.trim().length < 50) return toast.error("Generate or fill in your CV first so we can tailor the cover letter");
     setBusy(job.external_id);
-    const { data, error } = await supabase.functions.invoke("job-cover-letter", { body: { job, cvText, fullName } });
+    let coverLetter = "";
+    if (useLocalAi) {
+      try {
+        coverLetter = await ollamaChatText({
+          system: "Write a tailored, specific job application cover letter of 250-380 words in a professional tone. Use only facts from the candidate CV. Never invent employers, qualifications or numbers. Output only the letter.",
+          user: "JOB TITLE: " + job.title + "\nCOMPANY: " + (job.company || "Unknown") + "\nLOCATION: " + (job.location || "") + "\nJOB DESCRIPTION:\n" + String(job.description || "").slice(0, 4000) + "\n\nCANDIDATE NAME: " + (fullName || "Use the name in the CV") + "\nCANDIDATE CV:\n" + cvText.slice(0, 9000),
+          temperature: 0.25,
+          maxTokens: 900,
+        });
+      } catch (localError) {
+        console.warn("Local Ollama cover-letter generation unavailable; using hosted fallback.", localError);
+      }
+    }
+    if (!coverLetter) {
+      const { data, error } = await supabase.functions.invoke("job-cover-letter", { body: { job, cvText, fullName } });
+      if (error) { setBusy(null); return toast.error(await errMsg(error)); }
+      coverLetter = data.coverLetter;
+    }
     setBusy(null);
-    if (error) return toast.error(await errMsg(error));
-    const row = { ...job, user_id: user!.id, cover_letter: data.coverLetter, status: "ready", updated_at: new Date().toISOString() };
+    const row = { ...job, user_id: user!.id, cover_letter: coverLetter, status: "ready", updated_at: new Date().toISOString() };
     delete (row as any).created; delete (row as any).matched_skills; delete (row as any).nearby; delete (row as any).source; delete (row as any).remote;
     delete (row as any).id;
     const { data: saved, error: dbErr } = await supabase.from("job_applications")
