@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { callOllamaGateway } from "../_shared/ollama.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -58,6 +59,26 @@ serve(async (req) => {
     if (usageError) return new Response(JSON.stringify({ error: "Usage check failed" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (usageResult && !usageResult.allowed) { const code = usageResult.code || "UPGRADE_REQUIRED"; const status = code === "UPGRADE_REQUIRED" ? 403 : 429; return new Response(JSON.stringify({ error: usageResult.error || "Upgrade required", code, tier: usageResult.tier, required: usageResult.required }), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } }); }
     const systemPrompt = `You are an expert AI assistant powering "${toolName}" — a premium professional tool inside AI Hustle Studio. Users expect production-ready, full-length output.\n\nYour task: ${toolPrompt}\n\nCRITICAL GUIDELINES:\n- Generate COMPLETE, FULL-LENGTH, PRODUCTION-READY content — never outlines or abbreviated versions.\n- For eBooks: write the entire book with full chapters, prose, examples, case studies and actionable exercises.\n- For courses: write complete lesson scripts, assignments and curriculum.\n- For blogs, sales pages, landing pages and email sequences: write every section and every email in full.\n- For scripts, resumes and cover letters: write the complete finished document.\n- For business plans: write full sections with concrete analysis, projections and strategies.\n- Use rich formatting with headings, bullets and numbered lists.\n- Be hyper-specific, actionable and tailored to the user's inputs.\n- Do not leave placeholders or generic filler.\n- Write as a top-tier industry expert delivering premium paid content.`;
+    // Use the owner's local Ollama first; other users continue through hosted providers.
+    try {
+      const { data: isOwnerAdmin } = await adminClient.rpc("has_role", { _user_id: userId, _role: "admin" });
+      if (isOwnerAdmin) {
+        const local = await callOllamaGateway(
+          [{ role: "system", content: systemPrompt }, { role: "user", content: userInput }],
+          { stream: true, maxTokens: 8192, temperature: 0.25, timeoutMs: 150000 },
+        );
+        if (local?.ok && local.body) {
+          const headers = new Headers(corsHeaders);
+          headers.set("Content-Type", local.headers.get("Content-Type") || "text/event-stream");
+          headers.set("X-AI-Provider", "ollama-local");
+          return new Response(local.body, { headers });
+        }
+        if (local) console.warn("[ollama-local] unavailable, falling back:", local.status);
+      }
+    } catch (localError) {
+      console.warn("[ollama-local] request failed; using hosted provider fallback:", localError);
+    }
+
     const providerQueue: { config: ProviderConfig; apiKey: string }[] = [];
     if (userApiKey && preferredProvider) { const byokProvider: ProviderConfig = { name: `byok-${preferredProvider}`, url: preferredProvider === "together" ? "https://api.together.xyz/v1/chat/completions" : preferredProvider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions", model: preferredProvider === "together" ? "meta-llama/Llama-3.3-70B-Instruct-Turbo" : preferredProvider === "groq" ? "llama-3.3-70b-versatile" : "gpt-4o-mini", getKey: () => userApiKey, timeout: 10000 }; providerQueue.push({ config: byokProvider, apiKey: userApiKey }); }
     for (const p of PROVIDERS) { const key = p.getKey(); if (key) providerQueue.push({ config: p, apiKey: key }); }
