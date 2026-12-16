@@ -24,6 +24,7 @@ import { getNextWorkflowStep } from "@/lib/workflows";
 import { buildManualGenerationBrief, extractBasicCvData, isAiCreditsError } from "@/lib/aiFallbacks";
 import { JobAutoApply } from "@/components/JobAutoApply";
 import { BusinessExecute } from "@/components/BusinessExecute";
+import { ollamaChatStream, ollamaChatText, parseOllamaJson } from "@/lib/ollama";
 
 const runOcr = async (source: HTMLCanvasElement | File): Promise<string> => {
   const tesseract: any = await import("tesseract.js");
@@ -122,7 +123,21 @@ const TemplateSelector = ({ selected, onSelect, isPro }: { selected: string; onS
 
 const CvUploadSection = ({ onParsed, loading }: { onParsed: (data: Record<string, string>) => void; loading: boolean }) => {
   const [parsing, setParsing] = useState(false); const [showPaste, setShowPaste] = useState(false); const [pasteText, setPasteText] = useState(""); const [importedText, setImportedText] = useState(""); const [importedName, setImportedName] = useState(""); const fileRef = useRef<HTMLInputElement>(null);
-  const parseCvText = async (cvText: string, fileName = "Pasted CV text") => { if (cvText.trim().length < 20) { toast.error("Text is too short. Please provide more CV content."); return; } setParsing(true); try { const { data: parsedData, error: parseError } = await supabase.functions.invoke("parse-cv", { body: { cvText } }); if (!parseError && parsedData && !parsedData.error) { const localData = extractBasicCvData(cvText); const mergedData: Record<string, string> = {}; for (const key of Object.keys(localData)) { const serverValue = typeof parsedData[key] === "string" ? parsedData[key].trim() : ""; const localValue = typeof localData[key as keyof typeof localData] === "string" ? localData[key as keyof typeof localData].trim() : ""; mergedData[key] = serverValue || localValue; } const extractedCount = Object.values(mergedData).filter((value) => value.trim()).length; setImportedText(cvText); setImportedName(fileName); onParsed(mergedData); if (extractedCount) toast.success(`CV details extracted — ${extractedCount} fields found and empty fields filled. Review below.`); else toast.warning("CV text was read, but no recognizable details were found. Try a text-based PDF/DOCX or paste the CV text."); setShowPaste(false); setPasteText(""); return; } const parseStatus = (parseError as any)?.context?.status; const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success(parseStatus === 402 ? "AI parsing is paused — we extracted what we could locally. Review below." : "AI parsing was unavailable; we extracted basic details locally. Review and complete them below."); setShowPaste(false); setPasteText(""); } else toast.error(parsedData?.error || parseError?.message || "Could not extract details. Please fill in the fields manually."); } catch (e) { console.error("CV parse error:", e); const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success("Extracted basic details locally. Review and edit below."); setShowPaste(false); setPasteText(""); } else toast.error("Failed to parse CV. Please fill in the fields manually."); } finally { setParsing(false); } };
+  const parseCvText = async (cvText: string, fileName = "Pasted CV text") => { if (cvText.trim().length < 20) { toast.error("Text is too short. Please provide more CV content."); return; } setParsing(true); try { let parsedData: Record<string, string> | null = null; let parseError: any = null;
+      try {
+        parsedData = parseOllamaJson<Record<string, string>>(await ollamaChatText({
+          system: "You are an expert CV parser. Return only a JSON object with fullName, email, phone, location, linkedIn, portfolio, role, experience, skills, education and summary. Use empty strings for missing fields. Never invent facts.",
+          user: "Extract the fields from this CV text. Preserve company names, dates and responsibilities in experience.\n\n" + cvText.slice(0, 8000),
+          jsonMode: true,
+          temperature: 0.1,
+          maxTokens: 2200,
+        }));
+      } catch (localError) {
+        console.warn("Local Ollama CV parsing unavailable; using hosted parser.", localError);
+        const serverResult = await supabase.functions.invoke("parse-cv", { body: { cvText } });
+        parsedData = serverResult.data;
+        parseError = serverResult.error;
+      } if (!parseError && parsedData && !parsedData.error) { const localData = extractBasicCvData(cvText); const mergedData: Record<string, string> = {}; for (const key of Object.keys(localData)) { const serverValue = typeof parsedData[key] === "string" ? parsedData[key].trim() : ""; const localValue = typeof localData[key as keyof typeof localData] === "string" ? localData[key as keyof typeof localData].trim() : ""; mergedData[key] = serverValue || localValue; } const extractedCount = Object.values(mergedData).filter((value) => value.trim()).length; setImportedText(cvText); setImportedName(fileName); onParsed(mergedData); if (extractedCount) toast.success(`CV details extracted — ${extractedCount} fields found and empty fields filled. Review below.`); else toast.warning("CV text was read, but no recognizable details were found. Try a text-based PDF/DOCX or paste the CV text."); setShowPaste(false); setPasteText(""); return; } const parseStatus = (parseError as any)?.context?.status; const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success(parseStatus === 402 ? "AI parsing is paused — we extracted what we could locally. Review below." : "AI parsing was unavailable; we extracted basic details locally. Review and complete them below."); setShowPaste(false); setPasteText(""); } else toast.error(parsedData?.error || parseError?.message || "Could not extract details. Please fill in the fields manually."); } catch (e) { console.error("CV parse error:", e); const fallbackData = extractBasicCvData(cvText); if (Object.values(fallbackData).some(Boolean)) { setImportedText(cvText); setImportedName(fileName); onParsed(fallbackData); toast.success("Extracted basic details locally. Review and edit below."); setShowPaste(false); setPasteText(""); } else toast.error("Failed to parse CV. Please fill in the fields manually."); } finally { setParsing(false); } };
   const handleFile = async (file: File) => {
     if (!file) return;
     const ext = file.name.split(".").pop()?.toLowerCase();
@@ -198,7 +213,28 @@ const ToolPage = () => {
     const missing = tool.inputs.filter((i) => i.required && !inputValues[i.key]?.trim()); if (missing.length) { toast.error(`Please fill in: ${missing.map((m) => m.label).join(", ")}`); return; }
     abortRef.current?.abort(); const controller = new AbortController(); abortRef.current = controller; setLoading(true); setOutput(""); setGenerationFallback(null);
     try {
-      const userInput = buildUserInput(); const resp = await fetch(CHAT_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}` }, body: JSON.stringify({ toolId: tool.id, toolName: tool.name, toolPrompt: tool.prompt, userInput }), signal: controller.signal });
+      const userInput = buildUserInput();
+      const requestBody = { toolId: tool.id, toolName: tool.name, toolPrompt: tool.prompt, userInput };
+      let resp: Response | null = null;
+      let usedOllama = false;
+      if (isAdmin) {
+        try {
+          resp = await ollamaChatStream({
+            system: "You are an expert AI assistant powering " + tool.name + " inside AI Hustle Hub. Task: " + tool.prompt + "\n\nReturn complete, polished, production-ready content. Be specific, actionable, tailored to the supplied inputs, and avoid placeholders or generic filler.",
+            user: userInput,
+            signal: controller.signal,
+            temperature: 0.25,
+            maxTokens: 8192,
+          });
+          usedOllama = true;
+        } catch (localError) {
+          if (controller.signal.aborted) throw localError;
+          console.warn("Local Ollama unavailable; falling back to the hosted AI function.", localError);
+        }
+      }
+      if (!resp) {
+        resp = await fetch(CHAT_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY, Authorization: "Bearer " + (session?.access_token || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY) }, body: JSON.stringify(requestBody), signal: controller.signal });
+      }
       if (!resp.ok) { const err = await resp.json().catch(() => ({ error: "Generation failed" })); if (err.code === "UPGRADE_REQUIRED") { setUpgradeRequired((err.required as PlanTier) || requiredPlan); setUpgradeOpen(true); toast.error(err.trial_available ? "Start your free premium trial to use this tool." : (err.error || "Upgrade required")); } else if (err.code === "TRIAL_EXHAUSTED") { setUpgradeRequired((err.required as PlanTier) || requiredPlan); setUpgradeOpen(true); toast.error("Free trial exhausted — subscribe to keep going."); } else if (err.code === "DAILY_LIMIT" || err.code === "MONTHLY_LIMIT" || err.code === "LIMIT_REACHED") { setRemaining(0); toast.error(err.error || "Daily free limit reached. Your allowance resets tomorrow."); } else if (resp.status === 429) toast.error(err.error || "Too many requests right now. Please wait a moment and try again."); else if (resp.status === 402) { setGenerationFallback({ title: tool.name, prompt: buildManualGenerationBrief({ toolName: tool.name, toolPrompt: tool.prompt, userInput }) }); toast.error("AI is paused right now, so we prepared a full generation brief you can copy or download below."); } else toast.error(err.error || "Something went wrong"); setLoading(false); return; }
       if (!resp.body) { toast.error("No response stream"); setLoading(false); return; }
       const reader = resp.body.getReader(); const decoder = new TextDecoder(); let buffer = ""; let accumulated = "";
@@ -206,7 +242,7 @@ const ToolPage = () => {
       if (buffer.trim()) for (let raw of buffer.split("\n")) { if (!raw) continue; if (raw.endsWith("\r")) raw = raw.slice(0, -1); if (raw.startsWith(":") || raw.trim() === "" || !raw.startsWith("data: ")) continue; const jsonStr = raw.slice(6).trim(); if (jsonStr === "[DONE]") continue; try { const parsed = JSON.parse(jsonStr); const content = parsed.choices?.[0]?.delta?.content; if (content) { accumulated += content; setOutput(accumulated); } } catch { /* Ignore malformed or partial SSE chunks and continue reading. */ } }
       if (!isAdmin && remaining !== null) setRemaining(Math.max(0, remaining - 1)); void refreshSub();
       if (user && accumulated) supabase.from("generations").insert({ user_id: user.id, tool_id: tool.id, tool_name: tool.name, inputs: { ...inputValues, _template: selectedTemplate }, output: accumulated }).then(({ error }) => { if (error) console.error("Save generation error:", error); });
-      toast.success("Generated successfully!");
+      toast.success(usedOllama ? "Generated locally with Ollama!" : "Generated successfully!");
     } catch (e: any) { if (e.name !== "AbortError") { console.error("Generation error:", e); toast.error("Generation failed — please try again."); } } finally { setLoading(false); }
   };
   const handleCopy = () => { navigator.clipboard.writeText(output); setCopied(true); toast.success("Copied to clipboard"); setTimeout(() => setCopied(false), 2000); };
