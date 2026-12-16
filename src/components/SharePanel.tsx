@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { ToolCategory } from "@/data/tools";
 import { buildFallbackSocialCaption, isAiCreditsError } from "@/lib/aiFallbacks";
+import { ollamaChatText } from "@/lib/ollama";
 
 const PLATFORMS = [
   { id: "twitter", label: "X / Twitter", icon: "𝕏", url: (txt: string, url: string) => `https://twitter.com/intent/tweet?text=${enc(txt)}&url=${enc(url)}` },
@@ -52,15 +53,23 @@ export const SharePanel = ({ toolName, category, output }: SharePanelProps) => {
     }
     setLoadingCap(true);
     try {
-      const { data, error } = await supabase.functions.invoke("generate-caption", {
-        body: {
-          type: "social-caption",
-          toolName,
-          output: output.slice(0, 600),
-        },
-      });
-      if (error) throw error;
-      if (data?.caption) setCaption(data.caption);
+      let generatedCaption = "";
+      try {
+        generatedCaption = await ollamaChatText({
+          system: "You are a concise social media copywriter. Write an engaging caption of at most 220 characters. Start with a hook, end with a question or call to action, and do not include hashtags.",
+          user: "Write a caption for " + toolName + ". Content: " + output.slice(0, 600),
+          temperature: 0.6,
+          maxTokens: 180,
+        });
+      } catch (localError) {
+        console.warn("Local Ollama caption writing unavailable; using hosted fallback.", localError);
+        const { data, error } = await supabase.functions.invoke("generate-caption", {
+          body: { type: "social-caption", toolName, output: output.slice(0, 600) },
+        });
+        if (error) throw error;
+        generatedCaption = data?.caption || "";
+      }
+      if (generatedCaption) setCaption(generatedCaption);
     } catch (error) {
       setCaption(buildFallbackSocialCaption({ toolName, output }));
       if (isAiCreditsError(error)) {
