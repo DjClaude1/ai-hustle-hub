@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { buildOfflineImagePrompt, isAiCreditsError } from "@/lib/aiFallbacks";
+import { ollamaChatText } from "@/lib/ollama";
 
 const GENERATE_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-caption`;
 
@@ -68,18 +69,25 @@ const ImageGeneratorPage = () => {
     }
 
     try {
-      const { data, error } = await supabase.functions.invoke("generate-caption", {
-        body: {
-          type: "image-prompt",
-          context: useCase || prompt,
-          style: selStyle.label,
-          useCase: useCase || "general digital product",
-        },
-      });
-      if (error) throw error;
-      if (data?.caption) {
-        setPrompt(data.caption);
-        toast.success("Prompt written!");
+      let caption = "";
+      try {
+        caption = await ollamaChatText({
+          system: "You are an expert image prompt engineer. Write one vivid, specific image-generation prompt with composition, lighting, palette and visual details. Return only the prompt.",
+          user: "Create an image prompt for: " + (useCase || prompt) + ". Style: " + selStyle.label + ". Use case: " + (useCase || "general digital product") + ".",
+          temperature: 0.45,
+          maxTokens: 300,
+        });
+      } catch (localError) {
+        console.warn("Local Ollama prompt writing unavailable; using hosted fallback.", localError);
+        const { data, error } = await supabase.functions.invoke("generate-caption", {
+          body: { type: "image-prompt", context: useCase || prompt, style: selStyle.label, useCase: useCase || "general digital product" },
+        });
+        if (error) throw error;
+        caption = data?.caption || "";
+      }
+      if (caption) {
+        setPrompt(caption);
+        toast.success("Prompt written with AI!");
       }
     } catch (error) {
       setPrompt(
