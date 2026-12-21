@@ -1,4 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { callOllamaGateway } from "../_shared/ollama.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -64,6 +66,35 @@ serve(async (req) => {
       userPrompt = `Write a vivid, detailed image generation prompt for: ${context}.\nStyle: ${style}.\nUse case: ${useCase}.\nRules: max 80 words, highly descriptive, specific colors/lighting/composition.\nReturn ONLY the prompt text.`;
     } else {
       return new Response(JSON.stringify({ error: "Invalid type" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
+    // Local inference is reserved for the project owner; other users use the existing hosted providers.
+    try {
+      const auth = req.headers.get("Authorization");
+      if (auth) {
+        const url = Deno.env.get("SUPABASE_URL")!;
+        const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+        const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+        const userClient = createClient(url, anon, { global: { headers: { Authorization: auth } } });
+        const { data: { user } } = await userClient.auth.getUser();
+        if (user) {
+          const { data: isOwnerAdmin } = await admin.rpc("has_role", { _user_id: user.id, _role: "admin" });
+          if (isOwnerAdmin) {
+            const local = await callOllamaGateway(
+              [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
+              { maxTokens: 350, temperature: 0.5, timeoutMs: 90000 },
+            );
+            if (local?.ok) {
+              const payload = await local.json();
+              const caption = payload.choices?.[0]?.message?.content?.trim() || "";
+              if (caption) return new Response(JSON.stringify({ caption, provider: "ollama-local" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+            }
+            if (local) console.warn("[caption][ollama-local] unavailable:", local.status);
+          }
+        }
+      }
+    } catch (localError) {
+      console.warn("[caption][ollama-local] failed; using hosted fallback:", localError);
     }
 
     const result = await tryProviders(systemPrompt, userPrompt);

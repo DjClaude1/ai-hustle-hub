@@ -1,4 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { callOllamaGateway } from "../_shared/ollama.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -117,6 +119,40 @@ serve(async (req) => {
 
     // Truncate very long CVs to avoid token limits
     const trimmedCv = cvText.length > 8000 ? cvText.slice(0, 8000) : cvText;
+
+    // Only the project owner may consume the local machine's inference capacity.
+    try {
+      const auth = req.headers.get("Authorization");
+      if (auth) {
+        const url = Deno.env.get("SUPABASE_URL")!;
+        const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+        const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+        const userClient = createClient(url, anon, { global: { headers: { Authorization: auth } } });
+        const { data: { user } } = await userClient.auth.getUser();
+        if (user) {
+          const { data: isOwnerAdmin } = await admin.rpc("has_role", { _user_id: user.id, _role: "admin" });
+          if (isOwnerAdmin) {
+            const local = await callOllamaGateway(
+              [{ role: "system", content: CV_SYSTEM_PROMPT }, { role: "user", content: "Parse this CV and return the JSON:\n\n" + trimmedCv }],
+              { maxTokens: 1800, temperature: 0.1, jsonMode: true, timeoutMs: 90000 },
+            );
+            if (local?.ok) {
+              const result = await local.json();
+              const parsed = parseResponse(result);
+              if (parsed) {
+                const normalized: Record<string, string> = {};
+                for (const k of EXPECTED_KEYS) normalized[k] = typeof parsed[k] === "string" ? parsed[k] : "";
+                normalized._provider = "ollama-local";
+                return new Response(JSON.stringify(normalized), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+              }
+            }
+            if (local) console.warn("[parse-cv][ollama-local] unavailable:", local.status);
+          }
+        }
+      }
+    } catch (localError) {
+      console.warn("[parse-cv][ollama-local] failed; using hosted fallback:", localError);
+    }
 
     for (const p of PROVIDERS) {
       const key = p.getKey();

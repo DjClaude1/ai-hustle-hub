@@ -1,4 +1,6 @@
 import { corsHeaders, json, requirePro } from "../_shared/proAccess.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { callOllamaGateway } from "../_shared/ollama.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -13,6 +15,26 @@ Deno.serve(async (req) => {
 
     const instructions = `You write tailored, specific job application cover letters. Output only the letter in plain text (no markdown headings), 250-380 words, ${tone} tone. Connect the candidate's real experience from their CV to the job's requirements with concrete examples. Never invent employers, degrees or numbers that are not in the CV. No placeholders like [Company]; if a detail is unknown, write around it. Sign off with the candidate's name.`;
     const input = `JOB TITLE: ${job.title}\nCOMPANY: ${job.company ?? "Unknown"}\nLOCATION: ${job.location ?? ""}\nJOB DESCRIPTION:\n${String(job.description ?? "").slice(0, 4000)}\n\nCANDIDATE NAME: ${fullName || "(use name from CV)"}\nCANDIDATE CV:\n${String(cvText).slice(0, 9000)}`;
+    // Local inference is restricted to the project owner; Pro users retain hosted generation.
+    try {
+      const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+      const { data: isOwnerAdmin } = await admin.rpc("has_role", { _user_id: gate.userId, _role: "admin" });
+      if (isOwnerAdmin) {
+        const local = await callOllamaGateway(
+          [{ role: "system", content: instructions }, { role: "user", content: input }],
+          { maxTokens: 1100, temperature: 0.25, timeoutMs: 90000 },
+        );
+        if (local?.ok) {
+          const payload = await local.json();
+          const coverLetter = payload.choices?.[0]?.message?.content?.trim();
+          if (coverLetter) return json({ coverLetter, provider: "ollama-local" });
+        }
+        if (local) console.warn("[job-cover-letter][ollama-local] unavailable:", local.status);
+      }
+    } catch (localError) {
+      console.warn("[job-cover-letter][ollama-local] failed; using hosted fallback:", localError);
+    }
+
 
     const resp = await fetch("https://ai.gateway.lovable.dev/v1/responses", {
       method: "POST",
